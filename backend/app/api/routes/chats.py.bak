@@ -1,0 +1,49 @@
+﻿import logging
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from app.db.database import (
+    add_chat,
+    delete_conversation,
+    get_messages,
+    list_conversations,
+)
+from app.generation.generator import answer_question
+
+router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    conversation_id: str | None = None
+
+
+@router.post("/ask")
+def ask(body: Question):
+    try:
+        result = answer_question(body.question)
+    except Exception:
+        logging.exception("Answer generation failed")
+        raise HTTPException(502, "Could not generate an answer. Please try again.")
+
+    conversation_id = body.conversation_id or uuid4().hex
+    add_chat(conversation_id, body.question, result)
+    return {**result, "conversation_id": conversation_id}
+
+
+@router.get("/conversations")
+def conversations():
+    return list_conversations()
+
+
+@router.get("/conversations/{conversation_id}")
+def conversation(conversation_id: str):
+    return get_messages(conversation_id)
+
+
+@router.delete("/conversations/{conversation_id}")
+def remove_conversation(conversation_id: str):
+    delete_conversation(conversation_id)
+    return {"deleted": conversation_id}

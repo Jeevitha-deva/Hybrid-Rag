@@ -1,0 +1,99 @@
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+DB_PATH = Path(__file__).resolve().parents[2] / "data" / "app.db"
+
+
+@contextmanager
+def connect():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS documents (
+                    id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    chunks INTEGER NOT NULL,
+                    uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )"""
+            )
+            yield conn
+    finally:
+        conn.close()
+
+
+def add_document(document_id, filename, chunks):
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO documents (id, filename, chunks) VALUES (?, ?, ?)",
+            (document_id, filename, chunks),
+        )
+
+
+def list_documents():
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM documents ORDER BY uploaded_at DESC"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def delete_document(document_id):
+    with connect() as conn:
+        cursor = conn.execute(
+            "DELETE FROM documents WHERE id = ?", (document_id,)
+        )
+        return cursor.rowcount > 0
+        
+def create_chat_table(conn):
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS chats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            abstained INTEGER NOT NULL,
+            citations TEXT NOT NULL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
+
+
+def add_chat(question, result):
+    with connect() as conn:
+        create_chat_table(conn)
+        conn.execute(
+            "INSERT INTO chats (question, answer, abstained, citations) "
+            "VALUES (?, ?, ?, ?)",
+            (
+                question,
+                result["answer"],
+                int(result["abstained"]),
+                json.dumps(result["citations"]),
+            ),
+        )
+
+
+def list_chats(limit=50):
+    with connect() as conn:
+        create_chat_table(conn)
+        rows = conn.execute(
+            "SELECT * FROM chats ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [
+            {
+                **dict(row),
+                "abstained": bool(row["abstained"]),
+                "citations": json.loads(row["citations"]),
+            }
+            for row in rows
+        ]
+
+
+def delete_chats():
+    with connect() as conn:
+        create_chat_table(conn)
+        conn.execute("DELETE FROM chats")
